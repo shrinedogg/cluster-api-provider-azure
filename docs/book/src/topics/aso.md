@@ -206,6 +206,8 @@ kubectl rollout restart deployment/azureserviceoperator-controller-manager -n ca
 
 More details on each can be found in [ASO's documentation](https://azure.github.io/azure-service-operator/guide/aso-controller-settings-options/).
 
+For the exact credential Secret keys Azure Service Operator reads, and how the `serviceoperator.azure.com/credential-from` resource annotation, the `aso-credential` namespace Secret, and the global credential scope interact, see [Credential Secret formats](./credential-formats.md).
+
 ## Using ASO for non-CAPZ resources
 
 CAPZ's installation of ASO can be used directly to manage Azure resources outside the domain of

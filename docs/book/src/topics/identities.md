@@ -357,6 +357,16 @@ On either of those successful paths, CAPZ deletes a CAPZ-owned leftover Secret. 
 
 An incomplete Secret stops CAPZ reconciliation and leaves the ASO resource's `credential-from` annotation unchanged. An invalid namespace Secret does not cause ASO to use the global credential. On a subscription mismatch, CAPZ returns an error before changing the ASO resource's `credential-from` or `reconcile-policy` annotations. Ensure the namespace credential and cluster use the same subscription before retrying. If the namespace Secret is removed, CAPZ resumes the documented global-credential path; CAPZ cannot verify that global credential's subscription.
 
+<!-- credential-formats:start -->
+
+The `serviceoperator.azure.com/credential-from` annotation and the `aso-credential`
+namespace Secret described above are two of the credential scopes Azure Service Operator
+supports, and CAPZ uses resource scope to keep one credential Secret per cluster. For the
+full key schema, the Secret CAPZ generates from an `AzureClusterIdentity`, and end-to-end
+bootstrap recipes, see [Credential Secret formats](./credential-formats.md).
+
+<!-- credential-formats:end -->
+
 ## Azure Host Identity
 
 The identity assigned to the Azure host which in the control plane provides the identity to Azure Cloud Provider, and can be used on all nodes to provide access to Azure services during cloud-init, etc.
