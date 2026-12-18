@@ -79,6 +79,12 @@ Subnet resources. To opt-in to CAPZ management for those clusters, tag those res
 before creating the CAPZ resources: `sigs.k8s.io_cluster-api-provider-azure_cluster_<CAPI Cluster name>: owned`.
 Managed Cluster and Agent Pool resources do not need this tag in order to be adopted.
 
+**Note:** For an inventory of the tags CAPZ applies to the resources it creates — and of
+the resource types that carry no CAPZ tags — see [Tags](../topics/tagging.md). Applying the
+cluster tag above is an adoption opt-in that makes pre-existing resources eligible for
+CAPZ management; it is not a guarantee that a resource can be located and deleted by tag
+during teardown.
+
 After applying the CAPI and CAPZ resources for the cluster, other means of managing the cluster should be
 disabled to avoid ongoing conflicts with CAPZ's reconciliation process.
 

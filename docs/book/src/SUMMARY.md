@@ -13,6 +13,7 @@
         - [Multi-tenancy](./topics/multitenancy.md)
         - [Workload Identity](./topics/workload-identity.md)
 	- [FAQs](./topics/FAQ.md)
+	- [Tags](./topics/tagging.md)
 - [Managed Clusters (AKS)](./managed/managed.md)
     - [Adopting Clusters](./managed/adopting-clusters.md)
     - [ASO Managed Clusters (AKS)](./managed/asomanagedcluster.md)
