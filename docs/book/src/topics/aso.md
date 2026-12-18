@@ -148,6 +148,13 @@ resources. Note that `clusterctl move` will not move user-managed ASO resources.
 
 ### Migrating a cluster with `clusterctl move`
 
+Before you move, check the decision table in
+[Supported Identity methods](identities.md#moving-credential-secrets-with-clusterctl-move): it covers both the ASO
+`serviceoperator.azure.com/credential-from` Secret described below and the Secret referenced by
+`AzureClusterIdentity.spec.clientSecret`.
+A Secret you authored yourself, rather than taking it from the stock `aks-aso` credential template, carries no
+move label until you add one.
+
 When you `clusterctl move` a cluster between management clusters, the CAPZ objects move automatically along
 with the Cluster that owns them: `clusterctl` moves every object reachable through the Cluster's
 owner-reference hierarchy for the CRDs it recognizes. The CAPZ `AzureASOManaged*` resources (and the `Cluster`,

@@ -357,6 +357,160 @@ On either of those successful paths, CAPZ deletes a CAPZ-owned leftover Secret. 
 
 An incomplete Secret stops CAPZ reconciliation and leaves the ASO resource's `credential-from` annotation unchanged. An invalid namespace Secret does not cause ASO to use the global credential. On a subscription mismatch, CAPZ returns an error before changing the ASO resource's `credential-from` or `reconcile-policy` annotations. Ensure the namespace credential and cluster use the same subscription before retrying. If the namespace Secret is removed, CAPZ resumes the documented global-credential path; CAPZ cannot verify that global credential's subscription.
 
+## Moving credential Secrets with `clusterctl move`
+
+<aside class="note warning">
+<h1> Warning </h1>
+<code class="hjls">clusterctl move</code> deletes the namespaced objects it moves from the source management
+cluster, including a credential Secret you labeled for the move. Labeling a Secret that other clusters,
+identities, or ASO resources on the source still use removes the credential those workloads depend on.
+</aside>
+
+Credential Secrets are referenced by name, so they are not part of the Cluster's owner-reference set and do not
+follow the cluster on their own. `clusterctl move` also discovers objects only in the namespace it runs against
+(`--namespace`, or the current context's namespace), so a Secret in a different namespace is not considered at
+all. You opt a Secret in the discovered namespace into the move set with the move label:
+
+```bash
+kubectl label secret <secret-name> -n <secret-namespace> clusterctl.cluster.x-k8s.io/move=true
+```
+
+The table below writes the label in its YAML form, `clusterctl.cluster.x-k8s.io/move: "true"`; `kubectl label`
+takes the same label as `key=value`.
+
+Two credential paths need this decision:
+
+- The ASO Secret named by the `serviceoperator.azure.com/credential-from` annotation on inline ASO resources,
+  such as the credential Secret from the stock `aks-aso` flavor at `templates/flavors/aks-aso/credentials.yaml`.
+  That template already carries the label; a Secret you wrote yourself does not. See
+  [Migrating a cluster with `clusterctl move`](aso.md#migrating-a-cluster-with-clusterctl-move).
+- The Secret referenced by `AzureClusterIdentity.spec.clientSecret`, used by the `ServicePrincipal` and
+  `ServicePrincipalCertificate` identity types. That path is walked through below.
+
+The `AzureClusterIdentity` object itself is not owned by the Cluster either: it follows the cluster only when it
+carries a move label (the stock `aks` cluster template, for example, labels its identity
+`clusterctl.cluster.x-k8s.io/move-hierarchy: "true"`). The same dedicated-versus-shared decision below therefore
+applies to the identity object as well as to its Secret.
+
+### Which action to take
+
+| Credential path | Sharing topology | Action | Why / risk |
+| --- | --- | --- | --- |
+| ASO `serviceoperator.azure.com/credential-from` Secret, dedicated to the moving cluster (stock `aks-aso` or custom) | Nothing on the source references it | Label it `clusterctl.cluster.x-k8s.io/move: "true"`; the stock `aks-aso` template is already labeled | The Secret moves with the cluster and is recreated on the target. The source copy is deleted, which is safe because nothing there uses it. |
+| ASO `credential-from` Secret shared with ASO resources that remain on the source | User-managed, or other inline, ASO resources on the source keep the annotation | Do not label; pre-provision an identical Secret on the target before `clusterctl move` | Labeling deletes the source copy and leaves those ASO resources without a credential. |
+| `AzureClusterIdentity.spec.clientSecret`, dedicated to one cluster or identity | No other identity or cluster references the Secret | Label it | The Secret moves with the cluster and the source copy is deleted. |
+| `AzureClusterIdentity.spec.clientSecret` shared by multiple clusters or identities, at least one of which stays on the source | A consumer of the shared identity remains reachable from the source | Do not label; pre-provision on the target before `clusterctl move` | Labeling removes the credential the source-resident consumer still needs. |
+| Cross-namespace `AzureClusterIdentity.spec.clientSecret` | Identity in one namespace, Secret in another (`spec.clientSecret.namespace` differs from the identity's namespace) | Label the Secret only if every consumer moves (running `clusterctl move` once per namespace involved, including the Secret's); otherwise pre-provision on the target, and confirm `allowedNamespaces` on the identity | A single `clusterctl move` run discovers only its own namespace, so a labeled Secret in the other namespace is skipped, not moved. See [multitenancy](multitenancy.md#allowednamespaces). |
+
+Every **Label** action above implies deletion of that Secret or identity from the source management cluster.
+Every **Do not label** action requires you to create the object on the target before you run `clusterctl move`.
+
+### Moving `AzureClusterIdentity.spec.clientSecret`
+
+`AzureClusterIdentity.spec.clientSecret` is a `corev1.SecretReference`: a `name` plus a `namespace`. The
+referenced Secret holds the identity's material — the `clientSecret` key for `ServicePrincipal`, and the
+`certificate` and `password` keys for `ServicePrincipalCertificate`. The move semantics below are about the
+referenced Secret, not about the key set, and a moved identity keeps referencing `(name, namespace)` verbatim on
+the target. `clusterctl move` does not move Namespace objects themselves: for every namespace that contains
+moved objects it creates an empty namespace of the same name on the target.
+
+#### Scenario A: dedicated identity and Secret in the cluster's namespace
+
+Use this when a single cluster and its identity are the only consumers of the Secret, and both objects live in
+the namespace you run the move against. Labeling is safe: both objects move with the cluster and nothing on the
+source still needs them.
+
+```bash
+# 1. Opt the identity and its Secret into the move set.
+kubectl label azureclusteridentity <identity-name> -n <cluster-namespace> clusterctl.cluster.x-k8s.io/move=true
+kubectl label secret <identity-secret-name> -n <cluster-namespace> clusterctl.cluster.x-k8s.io/move=true
+
+# 2. Move the cluster. clusterctl recreates the identity, the Secret, and the cluster on the target.
+clusterctl move --to-kubeconfig <target-kubeconfig> --namespace <cluster-namespace>
+```
+
+#### Scenario B: shared Secret
+
+Do not label the Secret. Create it on the target management cluster yourself, with the same name, namespace, and
+content, before you move. The source copy is left untouched, so clusters and ASO resources that stay on the
+source keep their credential. Remember that you are now responsible for keeping the two copies in sync if the
+credential is rotated. If the identity is dedicated to the moving cluster, label the identity (step 2); if the
+identity is shared too, provision it on the target instead and leave it unlabeled.
+
+```bash
+# 1. Pre-provision the Secret on the target before moving anything.
+kubectl --kubeconfig <target-kubeconfig> apply -f <identity-secret.yaml>
+
+# 2. Label the identity only if it is dedicated to this cluster.
+kubectl label azureclusteridentity <identity-name> -n <cluster-namespace> clusterctl.cluster.x-k8s.io/move=true
+
+# 3. Then move the cluster. The moved identity resolves its reference against the
+#    Secret you created in step 1.
+clusterctl move --to-kubeconfig <target-kubeconfig> --namespace <cluster-namespace>
+```
+
+#### Scenario C: cross-namespace reference
+
+Use this when the identity lives in one namespace and the Secret in another, for example an identity in namespace
+`B` whose `spec.clientSecret.namespace` is `A`. Three independent things matter here:
+
+- Who may use the identity: `allowedNamespaces` on the `AzureClusterIdentity`. An empty object allows any
+  namespace, a nil field allows none, and `list` takes precedence over `selector`. See
+  [multi-tenancy](multitenancy.md#allowednamespaces). This gating is unaffected by a move.
+- Whether the Secret moves: a single `clusterctl move` run discovers only its own namespace, so labeling a Secret
+  in namespace `A` does not help a move run against namespace `B`. The labeled object is skipped, not moved. If
+  all consumers move, run the move for each namespace involved; otherwise pre-provision the Secret on the target.
+- Whether the namespace exists: `clusterctl` creates an empty same-name namespace on the target for every
+  namespace that contains moved objects, but it never carries over Namespace labels or objects. A namespace that
+  has no moved objects must be created by you before applying a pre-provisioned Secret.
+
+If every consumer moves, label the Secret and move once per namespace involved:
+
+```bash
+# 1. Label the Secret in the namespace that holds it.
+kubectl label secret <identity-secret-name> -n <secret-namespace> clusterctl.cluster.x-k8s.io/move=true
+
+# 2. Move each namespace involved, the Secret's namespace first, then the cluster's.
+clusterctl move --to-kubeconfig <target-kubeconfig> --namespace <secret-namespace>
+clusterctl move --to-kubeconfig <target-kubeconfig> --namespace <cluster-namespace>
+```
+
+If any consumer stays on the source, do not label:
+
+```bash
+# Pre-provision the namespace and the Secret on the target first.
+kubectl --kubeconfig <target-kubeconfig> create namespace <secret-namespace>
+kubectl --kubeconfig <target-kubeconfig> apply -f <identity-secret.yaml>
+
+clusterctl move --to-kubeconfig <target-kubeconfig> --namespace <cluster-namespace>
+```
+
+### Verifying after the move
+
+On the target management cluster:
+
+- `kubectl get secret <secret-name> -n <secret-namespace>` returns the Secret with the keys the identity type
+  expects, and `kubectl get azureclusteridentity <identity-name> -n <identity-namespace>` returns the moved or
+  pre-provisioned identity.
+- The moved `Cluster` and its CAPZ objects exist, and the ASO resources created for them reach `Ready=True`
+  rather than `Ready=False` with reason `Failed` and "credential secret not found".
+- The `azureserviceoperator-controller-manager` pod in `capz-system` reports no missing-credential errors.
+
+On the source management cluster:
+
+- Every cluster that stayed behind is still ready, and its ASO resources are still `Ready=True`.
+- The `azureserviceoperator-controller-manager` pod in `capz-system` reports no credential errors for the
+  resources that stayed.
+- If you used the pre-provision path, the source Secret (and shared identity) is still present:
+  `kubectl get secret <secret-name> -n <secret-namespace>`. If you labeled it, it is gone from the source by
+  design.
+
+**Open question:** for a Secret that several clusters or ASO resources share, the only safe action today is "do
+not label, pre-provision on both sides", which duplicates the credential and cannot detect a rotation on either
+side. Whether `clusterctl` move semantics should treat shared Secrets differently is a CAPI-level question that
+CAPZ cannot resolve here; it would need input from `kubernetes-sigs/cluster-api`. Until that is settled, the
+table above is the contract for both credential paths.
+
 ## Azure Host Identity
 
 The identity assigned to the Azure host which in the control plane provides the identity to Azure Cloud Provider, and can be used on all nodes to provide access to Azure services during cloud-init, etc.

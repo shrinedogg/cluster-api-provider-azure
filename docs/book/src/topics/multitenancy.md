@@ -16,6 +16,14 @@ If this object is nil, no namespaces will be allowed (default behavior, if this 
 A namespace should be either in the NamespaceList or match with Selector to use the identity.
 Please note NamespaceList will take precedence over Selector if both are set.
 
+### Moving a cluster with `clusterctl move`
+
+Moving a cluster between management clusters changes where its credential Secrets live. If an identity's
+`AzureClusterIdentity.spec.clientSecret` points at a Secret in another namespace, check the move decision table
+in [identities](identities.md#moving-credential-secrets-with-clusterctl-move) before you run `clusterctl move`.
+For the ASO credential Secret specifically, see
+[Migrating a cluster with `clusterctl move`](aso.md#migrating-a-cluster-with-clusterctl-move).
+
 ## Deprecated Identity Types
 
 <aside class="note warning">
